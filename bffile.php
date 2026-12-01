@@ -3,7 +3,7 @@
  * @package   Fields plugin for file
  * @version   0.0.1
  * @author    https://www.brainforge.co.uk
- * @copyright Copyright (C) 2022 Jonathan Brain. All rights reserved.
+ * @copyright Copyright (C) 2022-2026 Jonathan Brain. All rights reserved.
  * @license   GNU/GPLv3 http://www.gnu.org/licenses/gpl-3.0.html
  */
 
@@ -31,10 +31,7 @@ class PlgfieldsBffile extends \Joomla\Component\Fields\Administrator\Plugin\Fiel
 	{
 		$fieldNode = parent::onCustomFieldsPrepareDom($field, $parent, $form);
 
-		if (!$fieldNode)
-		{
-			return $fieldNode;
-		}
+		if (!$fieldNode) return $fieldNode;
 
 		$fieldNode->setAttribute('type', 'bffile.file');
 		$fieldNode->setAttribute('addfieldpath', __DIR__ . '/fields/file.php');
@@ -80,10 +77,19 @@ class PlgfieldsBffile extends \Joomla\Component\Fields\Administrator\Plugin\Fiel
 	public function onContentAfterSave($context, $item, $isNew, $data = [])
 	{
 		// Check if data is an array and the item has an id
-		if (empty($item->id))
+		if (empty($item->id)) return;
+
+		// Loading the fields
+		$allFields = FieldsHelper::getFields($context, $item);
+		if (!$allFields) return;
+
+		$fields = [];
+		foreach($allFields as $field)
 		{
-			return;
+			if ($field->type != $this->_name) continue;
+			$fields[] = $field;
 		}
+		if (empty($fields)) return;
 
 		$filestoreBase = '/media/plg_fields_bffile/' . $context;
 
@@ -99,18 +105,20 @@ class PlgfieldsBffile extends \Joomla\Component\Fields\Administrator\Plugin\Fiel
 			// If necessary delete a previously uploaded file, if any
 			foreach($jform['com_fields_bffile_raw'] as $name=>$value)
 			{
-				if (!empty($jform['com_fields']) && !empty($jform['com_fields'][$name]))
+				foreach($fields as $field)
 				{
-					continue;
-				}
+					if ($field->name != $name) continue;
 
-				$value = json_decode($value);
-				$file = $filestorePath . $value->storedname;
-				if (is_file($file))
-				{
-					unlink($file);
+					if (!empty($jform['com_fields']) && !empty($jform['com_fields'][$name])) continue;
+
+					$value = json_decode($value);
+					$file  = $filestorePath . $value->storedname;
+					if (is_file($file))
+					{
+						unlink($file);
+					}
+					$fileNames[$name] = null;
 				}
-				$fileNames[$name] = null;
 			}
 		}
 
@@ -120,28 +128,50 @@ class PlgfieldsBffile extends \Joomla\Component\Fields\Administrator\Plugin\Fiel
 
 		foreach($files as $name=>$data)
 		{
-			switch ($data['error'])
+			foreach($fields as $field)
 			{
-				case UPLOAD_ERR_OK:
-					$fileNames[$name] = $data['name'];
-					$tmpFiles[$name] = $data['tmp_name'];
-					break;
-				case UPLOAD_ERR_NO_FILE:
-					break;
-				default:
-					$this->app->enqueueMessage(Text::sprintf('PLG_FIELDS_BFFILE_FILE_ERROR',
-						$name,
-						$data['error'],
-						Text::_('PLG_FIELDS_BFFILE_FILE_ERROR_' . $data['error'])),
-						'error');
-					break;
+				if ($field->name != $name) continue;
+
+				switch ($data['error'])
+				{
+					case UPLOAD_ERR_OK:
+						$extensions = [];
+						foreach(explode(',', $field->fieldparams->get('accept', '*')) as $extension)
+						{
+							$extension = trim($extension);
+							if (empty($extension)) continue;
+							if ($extension == '*') continue;
+							$extensions[] = $extension;
+						}
+						if (!empty($extensions))
+						{
+							$extension = pathinfo($data['name'], PATHINFO_EXTENSION);
+							if (!in_array($extension, $extensions))
+							{
+								$this->app->enqueueMessage(
+									Text::sprintf('PLG_FIELDS_BFFILE_FILE_UNSUPPORTED_EXTENSION',
+										$field->label, $extension), 'error');
+								break;
+							}
+						}
+						$fileNames[$name] = $data['name'];
+						$tmpFiles[$name] = $data['tmp_name'];
+						break;
+					case UPLOAD_ERR_NO_FILE:
+						break;
+					default:
+						$this->app->enqueueMessage(
+							Text::sprintf('PLG_FIELDS_BFFILE_FILE_ERROR',
+								$field->label, $data['error'], Text::_('PLG_FIELDS_BFFILE_FILE_ERROR_' . $data['error'])),
+							'error');
+						break;
+				}
+
+				break;
 			}
 		}
 
-		if (empty($fileNames))
-		{
-			return;
-		}
+		if (empty($fileNames)) return;
 
 		foreach($fileNames as $name=>$value)
 		{
@@ -160,22 +190,10 @@ class PlgfieldsBffile extends \Joomla\Component\Fields\Administrator\Plugin\Fiel
 
 		// Check the context
 		$parts = FieldsHelper::extract($context, $item);
-
-		if (!$parts)
-		{
-			return;
-		}
+		if (!$parts) return;
 
 		// Compile the right context for the fields
 		$context = $parts[0] . '.' . $parts[1];
-
-		// Loading the fields
-		$fields = FieldsHelper::getFields($context, $item);
-
-		if (!$fields)
-		{
-			return;
-		}
 
 		if (!is_dir($filestorePath))
 		{
@@ -196,10 +214,7 @@ class PlgfieldsBffile extends \Joomla\Component\Fields\Administrator\Plugin\Fiel
 		foreach ($fields as $field)
 		{
 			// Field not available on form, keep stored value
-			if (!array_key_exists($field->name, $fileNames))
-			{
-				continue;
-			}
+			if (!array_key_exists($field->name, $fileNames)) continue;
 
 			$filename = $fileNames[$field->name];
 
